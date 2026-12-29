@@ -786,6 +786,7 @@ standard.errors<-function(theta, ipars, dat, model, D=1.7, weight.type = "equal"
       out$sandwich_EAP <-out$post_sd_EAP*sqrt((B/A))
     } 
     
+  
     return(out)
   }
   
@@ -888,6 +889,35 @@ standard.errors<-function(theta, ipars, dat, model, D=1.7, weight.type = "equal"
       out$post_sd_EAP <-sapply(1:N, function(x) sqrt(sum((eap.quad.pts - theta[x])^2*likelihood[x,]*f_x)/ sum(likelihood[x,]*f_x)))
       out$sandwich_EAP <-out$post_sd_EAP*sqrt((B/A))
     } 
+    
+    if("WLE"%in%est.type){
+      
+      out$asymptotic_MLE <- sqrt(V)/A
+      out$sandwich_MLE <- sqrt(B)/A
+      
+      Q<-1-P
+      a_mat<-matrix(a, N, J, T)
+      
+      P.p<-D*a_mat*P*Q # P prime
+      P.pp<-D^2*a_mat^2*P*Q*(1-2*P) #P prime prime
+      
+      # Weighted Fisher information
+      I <- rowSums(w * P.p^2 / (P * Q))
+      Ij <- (w * P.p^2 / (P * Q))
+      
+      # Bias correction J
+      J.i <- rowSums(w * P.p * P.pp / (P * Q))
+      J.ij <- (w * P.p * P.pp / (P * Q))
+      J.p <- rowSums(w * D^4 * a_mat^4 * P * Q * (1 - 6*P*Q))
+      
+      B.avg<-rowSums((w*D*a_mat*(dat-P) + J.i/(2*J*I))^2) # avg contribution of bias
+      B.ind<-rowSums((w*D*a_mat*(dat-P) + J.ij/(2*Ij))^2) # item-level contribution
+      A_cor<-I - (I*J.p +J.i^2)/(2*I^2) # corrected A
+      
+      out$sw.se.avg<-sqrt(B.avg)/A_cor
+      out$sw.se.ind<-sqrt(B.ind)/A_cor
+    }
+    
   }
   
   if(model=="MIRT"){
@@ -1533,13 +1563,20 @@ robust.theta<-function(dat, ipars, model= "2PL", D = 1.7, resid = "standardized"
             
         }
         #Check for convergence outside bounds (convergence code = 2)
-        if(!is.na(th_i) & th_i<low.bound){
-          th_i<-low.bound
+        if(!is.na(th_i) & (th_i > up.bound | th_i < low.bound)){
+          
           conv_mle[i]<-2
-        }else if(!is.na(th_i) & th_i > up.bound){
-          th_i<-up.bound
-          conv_mle[i]<-2
-        }
+          
+          if(sum(dat[i,])==J){
+            th_i<-up.bound
+          }else if(sum(dat[i,])==0){
+            th_i<-low.bound
+          }else if(th_i > up.bound){
+            th_i<-up.bound
+          }else if(th_i < low.bound){
+            th_i<-low.bound
+          }
+        }   
         
         # Final weights / residuals at converged theta
         theta_mle[i]<-th_i
@@ -1973,11 +2010,22 @@ robust.theta<-function(dat, ipars, model= "2PL", D = 1.7, resid = "standardized"
            th_i<-NA
         }
       }
-    #Check for convergence outside bounds (convergence code = 2)
-    if(!is.na(th_i)){
-      theta_map[i]<-pmax(low.bound, pmin(up.bound, th_i))
-      conv_map[i]<-ifelse((th_i>up.bound||th_i<low.bound), 2, conv_map[i])
-    }
+      #Check for convergence outside bounds (convergence code = 2)
+      if(!is.na(th_i) & (th_i > up.bound | th_i < low.bound)){
+        
+        conv_map[i]<-2
+        
+        if(sum(dat[i,])==J){
+          th_i<-up.bound
+        }else if(sum(dat[i,])==0){
+          th_i<-low.bound
+        }else if(th_i > up.bound){
+          th_i<-up.bound
+        }else if(th_i < low.bound){
+          th_i<-low.bound
+        }
+      }   
+      
       # Calculate final item-level weights and residuals
       if(is.na(th_i)){
         r_final[i,]<-w_final[i,]<-rep(NA, J)
@@ -2085,11 +2133,26 @@ robust.theta<-function(dat, ipars, model= "2PL", D = 1.7, resid = "standardized"
         }
       }
       
+      #Check for convergence outside bounds (convergence code = 2)
+      if(!is.na(th_i) & (th_i > up.bound | th_i < low.bound)){
+        
+        conv_eap[i]<-2
+        
+        if(sum(dat[i,])==J){
+          th_i<-up.bound
+        }else if(sum(dat[i,])==0){
+          th_i<-low.bound
+        }else if(th_i > up.bound){
+          th_i<-up.bound
+        }else if(th_i < low.bound){
+          th_i<-low.bound
+        }
+      }   
       
-      # Check for thetas converged outside bounds
+      theta_eap[i]<-th_i
+        
+      # Final weights and residuals
       if(!is.na(th_i)){
-        theta_eap[i]<-pmax(low.bound, pmin(up.bound, th_i))
-        conv_eap[i]<-ifelse((th_i>up.bound||th_i<low.bound), 2, conv_eap[i])
         w_final[i,]<-as.numeric(person.weights(th_i, dat[i,], model, ipars_use))
         r_final[i,]<-as.numeric(residual(matrix(th_i, 1), model, ipars_use, matrix(dat[i,], 1), resid, D=D))
       }else{
@@ -2176,15 +2239,23 @@ robust.theta<-function(dat, ipars, model= "2PL", D = 1.7, resid = "standardized"
           P0<-P1
         
         }
-        #Check for convergence outside bounds (convergence code = 2)
-        if(!is.na(th_i) & th_i<low.bound){
-          th_i<-low.bound
-          conv_wle[i]<-2
-        }else if(!is.na(th_i) & th_i > up.bound){
-          th_i<-up.bound
-          conv_wle[i]<-2
-        }
         
+        #Check for convergence outside bounds (convergence code = 2)
+        if(!is.na(th_i) & (th_i > up.bound | th_i < low.bound)){
+          
+          conv_wle[i]<-2
+          
+          if(sum(dat[i,])==J){
+            th_i<-up.bound
+          }else if(sum(dat[i,])==0){
+            th_i<-low.bound
+          }else if(th_i > up.bound){
+            th_i<-up.bound
+          }else if(th_i < low.bound){
+            th_i<-low.bound
+          }
+        }   
+          
         # Final weights / residuals at converged theta
         theta_wle[i]<-th_i
         if(is.na(th_i)){
@@ -2204,20 +2275,23 @@ robust.theta<-function(dat, ipars, model= "2PL", D = 1.7, resid = "standardized"
       # Compute SEs for converged subjects
       conv_idx<-which(conv_wle!=1 & !is.na(theta_wle))
       
-      ase_WLE<-rep(NA, N)
-      sand_WLE<-rep(NA, N)
+      ase_WLE<-sand_WLE_uncorrected<-sand_ind_WLE<-sand_avg_WLE<-rep(NA, N)
       
       if(length(conv_idx) > 0){
         
         # need to update standard errors to include WLE sandwich SEs
         se.all<-standard.errors(theta_wle[conv_idx], ipars_use, dat[conv_idx, , drop = FALSE], model, D, 
-                                weight.type, tuning.par, custom.weights, resid, "MLE", prior, eap.quad.pts)
+                                weight.type, tuning.par, custom.weights, resid, "WLE", prior, eap.quad.pts)
         ase_WLE[conv_idx]<-se.all$asymptotic_MLE
-        sand_WLE[conv_idx]<-se.all$sandwich_MLE
+        sand_WLE_uncorrected[conv_idx]<-se.all$sandwich_MLE
+        sand_ind_WLE[conv_idx]<-se.all$sw.se.ind
+        sand_avg_WLE[conv_idx]<-se.all$sw.se.avg
       }
       
       out$ase_WLE<-matrix(ase_WLE, ncol=1)
-      out$sandwich_WLE<-matrix(sand_WLE, ncol=1)
+      out$sandwich_WLE_uncorrected<-matrix(sand_WLE_uncorrected, ncol=1)
+      out$sand_ind_WLE<-matrix(sand_ind_WLE, ncol=1)
+      out$sand_avg_WLE<-matrix(sand_avg_WLE, ncol=1)
       out$convergence_WLE<-matrix(conv_wle, ncol = 1)
       out$weights_WLE<-w_final
       out$residuals_WLE<-r_final
